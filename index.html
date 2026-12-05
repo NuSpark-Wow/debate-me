@@ -34,7 +34,7 @@
     var title = reason === "budget" ? "You've reached this month's limit" : reason === "preview" ? "This is a members feature" : "You've used your tries";
     var text = reason === "budget"
       ? "Your membership has hit its monthly usage limit. It resets at the start of next month. Questions? Contact us at nusparklearnwow.com/support."
-      : "Join LearnWow to unlock all 40+ experiences. 7-day trial, then $29.99/month. Cancel anytime.";
+      : "Join LearnWow to unlock all 50+ experiences. 7-day trial, then $29.99/month. Cancel anytime.";
     var box = document.createElement("div");
     box.setAttribute("style", "position:fixed;inset:0;z-index:2147483647;background:rgba(10,25,60,.72);display:flex;align-items:center;justify-content:center;padding:20px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif");
     var btn = "display:inline-block;margin:6px;padding:14px 28px;border-radius:40px;font-weight:800;font-size:17px;text-decoration:none;";
@@ -67,7 +67,7 @@
       nudged = true;
       var n = document.createElement("div");
       n.setAttribute("style", "position:fixed;left:12px;bottom:58px;z-index:2147483646;max-width:300px;background:#fff;color:#123166;border-radius:14px;padding:12px 14px;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 10px 26px rgba(0,0,0,.3);border-top:4px solid #F2B33D");
-      n.innerHTML = '<b>One try left!</b><br>Members get every one of the 40+ experiences, with no limits. Start with a 7-day trial and cancel anytime.<div style="margin-top:8px"><a target="_top" href="' + JOIN + '" style="background:#F2B33D;color:#123166;font-weight:800;padding:7px 14px;border-radius:999px;text-decoration:none">See membership</a> <button type="button" style="background:none;border:0;color:#123166;text-decoration:underline;cursor:pointer;font-size:13px">Got it</button></div>';
+      n.innerHTML = '<b>One try left!</b><br>Members get every one of the 50+ experiences, with no limits. Start with a 7-day trial and cancel anytime.<div style="margin-top:8px"><a target="_top" href="' + JOIN + '" style="background:#F2B33D;color:#123166;font-weight:800;padding:7px 14px;border-radius:999px;text-decoration:none">See membership</a> <button type="button" style="background:none;border:0;color:#123166;text-decoration:underline;cursor:pointer;font-size:13px">Got it</button></div>';
       n.querySelector("button").onclick = function () { n.remove(); };
       (document.body || document.documentElement).appendChild(n);
       setTimeout(function () { if (n.parentNode) n.remove(); }, 15000);
@@ -220,6 +220,19 @@ body.written #pauseBtn,body.written #contBtn,body.written #replayBtn,body.writte
 .plate .who small{display:block;color:var(--gold);font-weight:700;font-size:12px;letter-spacing:.4px;text-transform:uppercase}
 .thinking{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:flex-end;padding-bottom:70px;background:linear-gradient(transparent 30%,rgba(16,6,30,.85));font-weight:800;font-size:17px;text-align:center}
 .thinking.on{display:flex}
+/* moving hourglass (Learn...Wow! waiting indicator) */
+.hg{display:inline-block;width:34px;height:48px;position:relative;animation:hgflip 2.4s ease-in-out infinite;flex:none}
+.hg:before,.hg:after{content:"";position:absolute;left:0;width:34px;height:22px;border:3px solid #ffc94a;box-sizing:border-box}
+.hg:before{top:0;border-radius:4px 4px 50% 50%/4px 4px 100% 100%;background:linear-gradient(#ffffff,#ffffff) center bottom/100% 0 no-repeat;animation:hgdrain 2.4s linear infinite}
+.hg:after{bottom:0;border-radius:50% 50% 4px 4px/100% 100% 4px 4px;background:linear-gradient(#ffffff,#ffffff) center bottom/100% 0 no-repeat;animation:hgfill 2.4s linear infinite}
+.loading.small .hg{transform:scale(.75);animation-name:hgflipsm}
+.hg-sm{transform:scale(.5);margin:-12px -8px;animation-name:hgflipxs}
+@keyframes hgdrain{0%{background-size:100% 70%}80%,100%{background-size:100% 0}}
+@keyframes hgfill{0%{background-size:100% 0}80%,100%{background-size:100% 70%}}
+@keyframes hgflip{0%,80%{transform:rotate(0)}100%{transform:rotate(180deg)}}
+@keyframes hgflipsm{0%,80%{transform:scale(.75) rotate(0)}100%{transform:scale(.75) rotate(180deg)}}
+@keyframes hgflipxs{0%,80%{transform:scale(.5) rotate(0)}100%{transform:scale(.5) rotate(180deg)}}
+.thinking .hg{margin-bottom:12px}
 .dots span{display:inline-block;width:11px;height:11px;margin:0 4px 10px;border-radius:50%;background:var(--gold);animation:bob .9s infinite}
 .dots span:nth-child(2){animation-delay:.15s;background:var(--a)}.dots span:nth-child(3){animation-delay:.3s;background:var(--b)}
 @keyframes bob{50%{transform:translateY(-9px)}}
@@ -617,7 +630,7 @@ body.written #pauseBtn,body.written #contBtn,body.written #replayBtn,body.writte
       <div class="stage">
         <div class="avwrap">
           <div class="avs" id="avs"></div>
-          <div class="thinking" id="thinking"><div class="dots"><span></span><span></span><span></span></div><div id="thinkMsg"></div></div>
+          <div class="thinking" id="thinking"><span class="hg" aria-hidden="true"></span><div id="thinkMsg"></div></div>
           <div class="tapplay" id="tapplay"><button id="tapBtn">▶ Tap to hear</button></div>
         </div>
         <div class="caption" id="caption"><span class="ph">The debate will appear here.</span></div>
@@ -1847,7 +1860,7 @@ async function showJudge(){
   stopVoice();
   const watch = S.mode === "watch";
   $("judgeOv").classList.add("on");
-  $("judgeBody").innerHTML = `<div class="verdict">The judge is reviewing the tape… <div class="dots"><span></span><span></span><span></span></div></div>`;
+  $("judgeBody").innerHTML = `<div class="verdict"><span class="hg hg-sm" aria-hidden="true" style="vertical-align:middle"></span> The judge is reviewing the tape…</div>`;
   try {
     const body = watch
       ? { part:"judge", title:S.frame.title, nameA:debName("A"), nameB:debName("B"), sideA:S.frame.sideA, sideB:S.frame.sideB, kid:S.kid, history:S.history }
