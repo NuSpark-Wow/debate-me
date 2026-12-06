@@ -1,6 +1,265 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script>
+/* ===== LearnWow add-on: mic stays on until you send + Erase / Clear under each box ===== */
+(function(){
+  /* ---------- 1. MIC STAYS ON ---------- */
+  var Native = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var active = [];
+  var starter = null;
+  var isAndroid = /Android/i.test(navigator.userAgent);
+  function mkRes(t, fin, c){ var r = [{ transcript: t, confidence: c || 0.9 }]; r.isFinal = fin; r.item = function(i){ return this[i]; }; return r; }
+  function spaced(list){ for (var i = 1; i < list.length; i++) { var t = list[i][0].transcript; if (t && !/^\s/.test(t)) list[i] = mkRes(" " + t, list[i].isFinal, list[i][0].confidence); } return list; }
+  function LWRec(){
+    this._et = document.createElement("span");
+    this.lang = ""; this.continuous = false; this.interimResults = false; this.maxAlternatives = 1; this.grammars = null;
+    var ev = ["result","end","error","start","audiostart","audioend","soundstart","soundend","speechstart","speechend","nomatch"];
+    for (var i = 0; i < ev.length; i++) this["on" + ev[i]] = null;
+    this._on = false;
+  }
+  LWRec.prototype.addEventListener = function(t, f, o){ this._et.addEventListener(t, f, o); };
+  LWRec.prototype.removeEventListener = function(t, f, o){ this._et.removeEventListener(t, f, o); };
+  LWRec.prototype.dispatchEvent = function(e){ return this._et.dispatchEvent(e); };
+  LWRec.prototype._emit = function(type, props){
+    var e = new Event(type);
+    if (props) for (var k in props) { try { Object.defineProperty(e, k, { value: props[k] }); } catch(x){} }
+    var h = this["on" + type];
+    if (typeof h === "function") { try { h.call(this, e); } catch(x){ setTimeout(function(){ throw x; }); } }
+    this._et.dispatchEvent(e);
+  };
+  LWRec.prototype.start = function(){
+    if (this._on) throw new Error("Already listening");
+    this._on = true; this._stopping = false; this._muted = false; this._fatal = false;
+    this._done = []; this._cur = []; this._t0 = Date.now();
+    this._starter = (starter && Date.now() - starter.t < 1500) ? starter.el : null;
+    active.push(this);
+    try { this._seg(true); }
+    catch(e){ this._on = false; active.splice(active.indexOf(this), 1); throw e; }
+  };
+  LWRec.prototype._seg = function(first){
+    var self = this, n = new Native();
+    this._n = n;
+    n.lang = this.lang || "en-US";
+    n.continuous = !isAndroid;
+    n.interimResults = !!this.interimResults;
+    n.maxAlternatives = this.maxAlternatives || 1;
+    if (first) {
+      n.onstart = function(){ if (self._n === n) self._emit("start"); };
+      n.onaudiostart = function(){ if (self._n === n) self._emit("audiostart"); };
+    }
+    n.onresult = function(e){
+      if (self._n !== n || self._muted) return;
+      var cur = [];
+      for (var i = 0; i < e.results.length; i++) { var r = e.results[i]; cur.push(mkRes(r[0].transcript, r.isFinal, r[0].confidence)); }
+      self._cur = cur;
+      self._emit("result", { results: spaced(self._done.concat(cur)), resultIndex: self._done.length + (e.resultIndex || 0), emma: null, interpretation: null });
+    };
+    n.onerror = function(e){
+      if (self._n !== n) return;
+      var err = e.error;
+      if (err === "no-speech" || err === "aborted") return;   // quiet pause: just keep listening
+      self._fatal = true;
+      self._emit("error", { error: err, message: e.message || "" });
+    };
+    n.onend = function(){
+      if (self._n !== n) return;
+      for (var i = 0; i < self._cur.length; i++) { var r = self._cur[i]; if (r[0].transcript.trim()) self._done.push(mkRes(r[0].transcript, true, r[0].confidence)); }
+      self._cur = [];
+      if (!self._stopping && !self._fatal && !document.hidden && Date.now() - self._t0 < 300000) {
+        setTimeout(function(){
+          if (self._stopping || !self._on) return self._finish();
+          try { self._seg(false); } catch(x){ self._finish(); }
+        }, 60);
+        return;
+      }
+      self._finish();
+    };
+    n.start();
+  };
+  LWRec.prototype._finish = function(){
+    if (!this._on) return;
+    this._on = false; this._n = null;
+    var i = active.indexOf(this); if (i >= 0) active.splice(i, 1);
+    this._emit("end");
+  };
+  LWRec.prototype.stop = function(){
+    if (!this._on) return;
+    var self = this; this._stopping = true;
+    try { if (this._n) this._n.stop(); else this._finish(); } catch(e){ this._finish(); }
+    setTimeout(function(){ self._finish(); }, 2500);
+  };
+  LWRec.prototype.abort = function(){
+    if (!this._on) return;
+    var self = this; this._stopping = true; this._muted = true;
+    try { if (this._n) this._n.abort(); } catch(e){}
+    setTimeout(function(){ self._finish(); }, 800);
+  };
+  if (Native) { window.SpeechRecognition = LWRec; window.webkitSpeechRecognition = LWRec; }
+
+  function micLike(el, r){
+    if (r._starter && (r._starter === el || r._starter.contains(el) || el.contains(r._starter))) return true;
+    var s = (el.id || "") + " " + (typeof el.className === "string" ? el.className : "") + " " + (el.getAttribute("aria-label") || "") + " " + (el.textContent || "");
+    return /mic|🎤|👂|⏹|■/i.test(s);
+  }
+  // Clicking Ask / Send / Go (or any other button) turns the mic off; the mic button itself still toggles it.
+  document.addEventListener("click", function(e){
+    var b = e.target && e.target.closest && e.target.closest("button, [role=button], a, input[type=submit], input[type=button], .btn");
+    if (!b) return;
+    if (!active.length) { starter = { el: b, t: Date.now() }; return; }
+    active.slice().forEach(function(r){ if (!micLike(b, r)) r.abort(); });
+  }, true);
+  document.addEventListener("keydown", function(e){
+    if (e.key !== "Enter" || !active.length) return;
+    var t = e.target;
+    if (t && (t.tagName === "INPUT" || (t.tagName === "TEXTAREA" && !e.shiftKey))) active.slice().forEach(function(r){ r.abort(); });
+  }, true);
+  document.addEventListener("visibilitychange", function(){ if (document.hidden) active.slice().forEach(function(r){ r.stop(); }); });
+
+  /* ---------- 2. ERASE / CLEAR UNDER EACH BOX ---------- */
+  var FIELD = "textarea, input:not([type]), input[type=text], input[type=search], input[type=email], input[type=url], input[type=tel]";
+  var css = ".lw-eb-bar{display:flex!important;gap:8px!important;flex-wrap:wrap!important;margin:6px 0 2px!important;padding:0!important;width:auto!important;background:none!important;border:0!important;box-shadow:none!important}" +
+    ".lw-eb-bar.lw-eb-off{display:none!important}" +
+    ".lw-eb-bar.lw-eb-full{flex:0 0 100%!important;grid-column:1/-1!important;max-width:100%!important}" +
+    ".lw-eb-bar button.lw-eb{all:unset;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;gap:5px!important;min-height:30px!important;padding:4px 13px!important;border-radius:999px!important;border:1px solid rgba(128,128,128,.55)!important;background:rgba(128,128,128,.14)!important;color:inherit!important;font-family:inherit!important;font-size:13px!important;font-weight:600!important;line-height:1.2!important;cursor:pointer!important;opacity:.9!important;-webkit-tap-highlight-color:transparent!important;user-select:none!important;-webkit-user-select:none!important;width:auto!important;height:auto!important;margin:0!important;text-transform:none!important;letter-spacing:normal!important}" +
+    ".lw-eb-bar button.lw-eb:hover{opacity:1!important;background:rgba(128,128,128,.24)!important}" +
+    ".lw-eb-bar button.lw-eb:active{transform:scale(.96)!important}";
+  var bars = [];
+  function saveSel(f){ try { f._lwSel = { s: f.selectionStart, e: f.selectionEnd, v: f.value }; } catch(x){} }
+  function visible(el){ return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length); }
+  function rowBox(el){
+    var cs = getComputedStyle(el);
+    if (/grid/.test(cs.display)) return cs.gridTemplateColumns.trim().split(/\s+/).length > 1;
+    return /flex/.test(cs.display) && !/column/.test(cs.flexDirection);
+  }
+  function fire(f){
+    try { f.dispatchEvent(new Event("input", { bubbles: true })); } catch(x){}
+    try { f.dispatchEvent(new Event("change", { bubbles: true })); } catch(x){}
+  }
+  function pickTarget(bar){
+    var list = bar._targets.filter(function(f){ return f.isConnected; });
+    var best = null;
+    list.forEach(function(f){ if (f._lwTouched && (!best || f._lwTouched > best._lwTouched)) best = f; });
+    if (best) return best;
+    for (var i = list.length - 1; i >= 0; i--) if (list[i].value) return list[i];
+    return list[0];
+  }
+  function eraseWord(f){
+    if (f.readOnly || f.disabled) return;
+    var v = f.value, s, e, sel = f._lwSel;
+    if (sel && sel.v === v && sel.s != null) { s = Math.min(sel.s, v.length); e = Math.min(sel.e, v.length); }
+    else { s = e = v.length; }
+    if (s === e) {
+      var p = s, a = p, b = p;
+      while (a > 0 && !/\s/.test(v[a - 1])) a--;
+      while (b < v.length && !/\s/.test(v[b])) b++;
+      if (a === b) {                       // cursor sits in a space: take the word before it
+        b = p; while (b > 0 && /\s/.test(v[b - 1])) b--;
+        a = b; while (a > 0 && !/\s/.test(v[a - 1])) a--;
+        if (a === b) return;
+      }
+      s = a; e = b;
+    }
+    var left = v.slice(0, s), right = v.slice(e);
+    if (/\s$/.test(left) && /^\s/.test(right)) right = right.replace(/^[ \t]+/, "");
+    else if (!left.trim()) right = right.replace(/^[ \t]+/, "");
+    if (!right.trim()) left = left.replace(/[ \t]+$/, "");
+    f.value = left + right;
+    var pos = left.length;
+    try { if (document.activeElement === f) f.setSelectionRange(pos, pos); } catch(x){}
+    f._lwSel = { s: pos, e: pos, v: f.value };
+    fire(f);
+  }
+  function clearField(f){
+    if (f.readOnly || f.disabled) return;
+    f.value = ""; f._lwSel = { s: 0, e: 0, v: "" };
+    fire(f);
+  }
+  function makeBar(anchor){
+    var bar = document.createElement("div");
+    bar.className = "lw-eb-bar"; bar.setAttribute("data-lw-eb", "1"); bar._targets = [];
+    bar.innerHTML = '<button type="button" class="lw-eb" data-act="erase" aria-label="Erase the word you picked, or the last word">⌫ Erase</button><button type="button" class="lw-eb" data-act="clear" aria-label="Clear the whole box">✕ Clear</button>';
+    bar.addEventListener("mousedown", function(e){ e.preventDefault(); });
+    bar.addEventListener("click", function(e){
+      var b = e.target.closest("button.lw-eb"); if (!b) return;
+      e.preventDefault();
+      var f = pickTarget(bar); if (!f) return;
+      if (b.getAttribute("data-act") === "clear") clearField(f); else eraseWord(f);
+    });
+    anchor.parentNode.insertBefore(bar, anchor.nextSibling);
+    if (anchor.parentElement && rowBox(anchor.parentElement)) bar.classList.add("lw-eb-full");
+    bar._anchor = anchor;
+    bars.push(bar);
+    return bar;
+  }
+  var waiting = [];
+  function sideBySide(node, parent){
+    var r = node.getBoundingClientRect();
+    if (!r.height) return false;
+    for (var i = 0; i < parent.children.length; i++) {
+      var c = parent.children[i];
+      if (c === node || c.hasAttribute("data-lw-eb")) continue;
+      var cr = c.getBoundingClientRect();
+      if (!cr.width || !cr.height) continue;
+      if (Math.min(r.bottom, cr.bottom) - Math.max(r.top, cr.top) > Math.min(r.height, cr.height) * 0.5) return true;
+    }
+    return false;
+  }
+  function attach(f){
+    if (f._lwEb || f.closest("[data-lw-eb]") || f.closest("[data-no-erase]")) return;
+    if (f.type === "hidden" || !f.parentNode) return;
+    var ml = parseInt(f.getAttribute("maxlength"), 10);
+    if (ml && ml <= 4) return;                 // puzzle squares and tiny answer cells stay clean
+    f._lwEb = true;
+    ["select", "keyup", "mouseup", "touchend", "focus", "input"].forEach(function(ev){
+      f.addEventListener(ev, function(){ f._lwTouched = Date.now(); setTimeout(function(){ saveSel(f); }, 0); });
+    });
+    f.addEventListener("blur", function(){ saveSel(f); });
+    waiting.push(f);
+  }
+  function place(f){
+    var anchor = f, up = 0;
+    while (up < 3 && anchor.parentElement && anchor.parentElement !== document.body && rowBox(anchor.parentElement) && sideBySide(anchor, anchor.parentElement)) { anchor = anchor.parentElement; up++; }
+    var bar = null;
+    for (var i = 0; i < bars.length; i++) if (bars[i]._anchor === anchor && bars[i].isConnected) { bar = bars[i]; break; }
+    if (!bar) bar = makeBar(anchor);
+    bar._targets.push(f);
+  }
+  function scan(root){
+    if (!root || !root.querySelectorAll) return;
+    if (root.matches && root.matches(FIELD)) attach(root);
+    var list = root.querySelectorAll(FIELD);
+    for (var i = 0; i < list.length; i++) attach(list[i]);
+  }
+  function sync(){
+    for (var w = waiting.length - 1; w >= 0; w--) {
+      var f = waiting[w];
+      if (!f.isConnected) { waiting.splice(w, 1); continue; }
+      if (visible(f)) { waiting.splice(w, 1); if (f.offsetWidth >= 70) place(f); }
+    }
+    for (var i = bars.length - 1; i >= 0; i--) {
+      var bar = bars[i], live = bar._targets.filter(function(f){ return f.isConnected; });
+      if (!live.length || !bar.isConnected) { if (bar.parentNode) bar.parentNode.removeChild(bar); bars.splice(i, 1); continue; }
+      var show = live.some(function(f){ return visible(f) && !f.readOnly && !f.disabled; });
+      bar.classList.toggle("lw-eb-off", !show);
+    }
+  }
+  function init(){
+    var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
+    scan(document.body); sync();
+    var pending = false;
+    new MutationObserver(function(muts){
+      var hit = false;
+      for (var i = 0; i < muts.length && !hit; i++) for (var j = 0; j < muts[i].addedNodes.length; j++) { var n = muts[i].addedNodes[j]; if (n.nodeType === 1 && !n.hasAttribute("data-lw-eb")) { hit = true; break; } }
+      if (!hit || pending) return;
+      pending = true;
+      requestAnimationFrame(function(){ pending = false; scan(document.body); sync(); });
+    }).observe(document.body, { childList: true, subtree: true });
+    setInterval(sync, 600);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();
+</script>
 <!-- LearnWow member pass (do not remove): gets the member pass from nusparklearnwow.com and shows the Join screen when a visitor runs out of tries -->
 <script>
 (function () {
@@ -1713,7 +1972,7 @@ $("micBtn").onclick = () => {
   stopAsked = false;
   const finish = () => { stopAsked = true; try { rec.stop(); } catch(e){} };
   // waits 2.5 seconds after your last word (10 seconds if you haven't started yet), so a short pause doesn't cut you off
-  const arm = () => { clearTimeout(silenceT); silenceT = setTimeout(finish, heard ? 2500 : 10000); };
+  const arm = () => { clearTimeout(silenceT); };   // no auto-send: the mic stays on until you tap Send or ■
   rec.onresult = ev => {
     let live = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) said += (said ? " " : "") + t.trim(); else live += t; }
@@ -1722,12 +1981,11 @@ $("micBtn").onclick = () => {
   };
   rec.onend = () => {
     // some browsers switch the mic off on their own after a pause: switch it back on until you're done
-    if (!stopAsked && !failed && Date.now() - started < 90000) { try { rec.start(); return; } catch(e){} }
-    clearTimeout(silenceT); micDone();
+        clearTimeout(silenceT); micDone();
     if (failed) return;
     micHint(hintBefore);
     const v = $("replyIn").value.trim();
-    if (v && v !== before) userSays(v); else releaseModerator();
+    if (v && v !== before) micHint("Look right? Tap Send. (Or tap 🎤 to add more.)"); else releaseModerator();
   };
   rec.onerror = e => {
     const err = e && e.error;
@@ -1738,7 +1996,7 @@ $("micBtn").onclick = () => {
     else if (err === "network") micHint("The voice-to-text service didn't answer. Try again, or type.");
     else micHint(hintBefore);
   };
-  try { rec.start(); listening = true; arm(); $("micBtn").classList.add("listening"); $("micBtn").textContent = "■"; micHint("🎤 Listening… take your time. It sends 2 seconds after you stop talking, or tap ■ to send now."); } catch(e){ micDone(); }
+  try { rec.start(); listening = true; arm(); $("micBtn").classList.add("listening"); $("micBtn").textContent = "■"; micHint("🎤 Listening… take your time. Tap Send when you're done, or ■ to stop the mic."); } catch(e){ micDone(); }
 };
 
 // ---------- proof board ----------
